@@ -203,7 +203,7 @@ The current test suite covers:
 - Memory retrieval
 - LLM extraction and answer generation
 
-The latest verified test run completed with **49 passed and 2 skipped**.
+The latest verified test run completed with **65 passed and 2 skipped**.
 
 The skipped tests are live Groq integration tests, which are disabled by default.
 
