@@ -29,8 +29,8 @@ RELATION_COLORS = {
 # HELPER FUNCTIONS
 # ==========================================
 
-def shorten_text(value, max_length=22):
-    """Shorten long graph labels without changing stored data."""
+def shorten_text(value, max_length=24):
+    """Shorten labels for display without changing stored data."""
 
     value = str(value or "Unknown")
 
@@ -41,12 +41,43 @@ def shorten_text(value, max_length=22):
 
 
 def get_node_label(data):
-    """Create a compact label for a memory node."""
+    """Generate readable labels for different memory types."""
 
     entity = shorten_text(data.get("entity", "Unknown"))
     value = shorten_text(data.get("value", "Unknown"))
+    attribute = str(data.get("attribute", "")).lower()
+
+    # Entity anchor nodes should not repeat the same value.
+    if attribute == "entity" and entity.lower() == value.lower():
+        return entity
+
+    # Dependency nodes should clearly show the dependency.
+    if attribute == "dependency":
+        return f"{entity}<br>→ {value}"
 
     return f"{entity}<br>{value}"
+
+
+def calculate_positions(graph):
+    """Calculate well-spaced, deterministic graph positions."""
+
+    node_count = graph.number_of_nodes()
+
+    if node_count == 0:
+        return {}
+
+    layout_k = 3.0 / math.sqrt(max(node_count, 1))
+
+    positions = nx.spring_layout(
+        graph,
+        seed=42,
+        k=layout_k,
+        iterations=300,
+        scale=3.5,
+        weight=None
+    )
+
+    return positions
 
 
 # ==========================================
@@ -56,9 +87,6 @@ def get_node_label(data):
 def build_memory_graph(memories, relations):
     """
     Build a directed multigraph from memories and relationships.
-
-    MultiDiGraph supports multiple relationships
-    between the same pair of memory nodes.
     """
 
     graph = nx.MultiDiGraph()
@@ -72,7 +100,6 @@ def build_memory_graph(memories, relations):
         graph.add_node(memory_id, **memory)
 
     for index, relation in enumerate(relations):
-
         source = relation.get("source_memory_id")
         target = relation.get("target_memory_id")
 
@@ -102,24 +129,19 @@ def build_memory_graph(memories, relations):
 # ==========================================
 
 def create_memory_graph_figure(memories, relations):
-    """
-    Create an interactive and readable Plotly
-    visualization of the MemoryMesh memory graph.
-    """
+    """Create an interactive MemoryMesh relationship graph."""
 
     graph = build_memory_graph(memories, relations)
 
     figure = go.Figure()
 
     node_count = graph.number_of_nodes()
-    edge_count = graph.number_of_edges()
 
     # ======================================
     # EMPTY GRAPH
     # ======================================
 
     if node_count == 0:
-
         figure.add_annotation(
             text="No memories available to visualize.",
             x=0.5,
@@ -139,36 +161,26 @@ def create_memory_graph_figure(memories, relations):
         return figure
 
     # ======================================
-    # CALCULATE NODE POSITIONS
+    # NODE POSITIONS
     # ======================================
 
-    layout_k = 2.0 / math.sqrt(max(node_count, 1))
+    positions = calculate_positions(graph)
 
-    positions = nx.spring_layout(
-        graph,
-        seed=42,
-        k=layout_k,
-        iterations=150,
-        scale=2
-    )
-
-    # Dynamic height for larger graphs.
     graph_height = min(
-        1200,
-        max(650, 500 + node_count * 25)
+        1400,
+        max(750, 650 + node_count * 28)
     )
+
+    edge_annotations = []
 
     # ======================================
     # DRAW RELATIONSHIP EDGES
     # ======================================
 
-    edge_annotations = []
-
     for source, target, key, data in graph.edges(
         keys=True,
         data=True
     ):
-
         x0, y0 = positions[source]
         x1, y1 = positions[target]
 
@@ -182,9 +194,9 @@ def create_memory_graph_figure(memories, relations):
             "#BDC3C7"
         )
 
-        description = data.get("description") or ""
+        description = data.get("description") or "No description"
 
-        # Draw relationship line.
+        # Draw edge with hover information.
         figure.add_trace(
             go.Scatter(
                 x=[x0, x1],
@@ -194,18 +206,20 @@ def create_memory_graph_figure(memories, relations):
                     width=2,
                     color=edge_color
                 ),
-                hoverinfo="text",
                 text=[
-                    f"<b>{relation_type}</b><br>"
-                    f"{description}<br>"
-                    f"Source: {source}<br>"
-                    f"Target: {target}"
+                    (
+                        f"<b>{relation_type}</b><br>"
+                        f"{description}<br>"
+                        f"Source memory: {source}<br>"
+                        f"Target memory: {target}"
+                    )
                 ] * 2,
+                hoverinfo="text",
                 showlegend=False
             )
         )
 
-        # Add directional arrow without a text label.
+        # Add directional arrow.
         edge_annotations.append(
             dict(
                 x=x1,
@@ -218,43 +232,10 @@ def create_memory_graph_figure(memories, relations):
                 ayref="y",
                 showarrow=True,
                 arrowhead=3,
-                arrowsize=1.2,
+                arrowsize=1.1,
                 arrowwidth=1.5,
                 arrowcolor=edge_color,
                 text=""
-            )
-        )
-
-        # Place relationship label near the midpoint.
-        midpoint_x = (x0 + x1) / 2
-        midpoint_y = (y0 + y1) / 2
-
-        dx = x1 - x0
-        dy = y1 - y0
-
-        distance = math.sqrt(dx * dx + dy * dy)
-
-        if distance > 0:
-            offset_x = -dy / distance * 0.045
-            offset_y = dx / distance * 0.045
-        else:
-            offset_x = 0
-            offset_y = 0
-
-        edge_annotations.append(
-            dict(
-                x=midpoint_x + offset_x,
-                y=midpoint_y + offset_y,
-                xref="x",
-                yref="y",
-                text=relation_type,
-                showarrow=False,
-                font=dict(
-                    size=9,
-                    color=edge_color
-                ),
-                bgcolor="rgba(15,20,35,0.85)",
-                borderpad=3
             )
         )
 
@@ -269,7 +250,6 @@ def create_memory_graph_figure(memories, relations):
     node_colors = []
 
     for node_id, data in graph.nodes(data=True):
-
         x, y = positions[node_id]
 
         entity = data.get("entity", "Unknown")
@@ -278,18 +258,18 @@ def create_memory_graph_figure(memories, relations):
         status = data.get("status", "unknown")
         context = data.get("context") or "Not specified"
         confidence = data.get("confidence", "Not specified")
+        source = data.get("source") or "Not specified"
+        source_type = data.get("source_type") or "Not specified"
 
         node_x.append(x)
         node_y.append(y)
 
-        # Compact visible label.
         node_text.append(get_node_label(data))
 
         node_colors.append(
             STATUS_COLORS.get(status, "#3498DB")
         )
 
-        # Detailed information on hover.
         node_hover.append(
             f"<b>{entity}</b><br>"
             f"Attribute: {attribute}<br>"
@@ -297,6 +277,8 @@ def create_memory_graph_figure(memories, relations):
             f"Status: {status}<br>"
             f"Context: {context}<br>"
             f"Confidence: {confidence}<br>"
+            f"Source: {source}<br>"
+            f"Source type: {source_type}<br>"
             f"Memory ID: {node_id}"
         )
 
@@ -308,13 +290,13 @@ def create_memory_graph_figure(memories, relations):
             text=node_text,
             textposition="top center",
             textfont=dict(
-                size=10,
+                size=11,
                 color="#FFFFFF"
             ),
             hovertext=node_hover,
             hoverinfo="text",
             marker=dict(
-                size=25,
+                size=27,
                 color=node_colors,
                 line=dict(
                     width=2,
@@ -326,7 +308,47 @@ def create_memory_graph_figure(memories, relations):
     )
 
     # ======================================
-    # GRAPH LAYOUT
+    # STATUS LEGEND
+    # ======================================
+
+    for status, color in STATUS_COLORS.items():
+        figure.add_trace(
+            go.Scatter(
+                x=[None],
+                y=[None],
+                mode="markers",
+                marker=dict(
+                    size=10,
+                    color=color
+                ),
+                name=f"{status.title()} memory",
+                hoverinfo="skip",
+                showlegend=True
+            )
+        )
+
+    # ======================================
+    # RELATIONSHIP LEGEND
+    # ======================================
+
+    for relation_type, color in RELATION_COLORS.items():
+        figure.add_trace(
+            go.Scatter(
+                x=[None],
+                y=[None],
+                mode="lines",
+                line=dict(
+                    width=3,
+                    color=color
+                ),
+                name=relation_type.replace("_", " ").title(),
+                hoverinfo="skip",
+                showlegend=True
+            )
+        )
+
+    # ======================================
+    # FINAL LAYOUT
     # ======================================
 
     figure.update_layout(
@@ -339,12 +361,20 @@ def create_memory_graph_figure(memories, relations):
         height=graph_height,
         hovermode="closest",
         margin=dict(
-            b=60,
-            l=50,
-            r=50,
-            t=80
+            b=80,
+            l=60,
+            r=60,
+            t=100
         ),
         annotations=edge_annotations,
+        legend=dict(
+            orientation="h",
+            yanchor="top",
+            y=-0.12,
+            xanchor="center",
+            x=0.5,
+            font=dict(size=10)
+        ),
         xaxis=dict(
             showgrid=False,
             zeroline=False,
