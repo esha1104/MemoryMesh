@@ -2,7 +2,6 @@ import html
 
 import streamlit as st
 import pandas as pd
-import networkx as nx
 import plotly.graph_objects as go
 
 from database.db import (
@@ -17,6 +16,7 @@ from core.llm_memory_extractor import extract_memories_with_llm as extract_memor
 from core.memory_manager import process_memory
 from services.retrieval import answer_question
 from services.llm_answer_service import generate_grounded_answer
+from services.graph_builder import create_memory_graph_figure
 
 # ==========================================
 # PAGE CONFIGURATION
@@ -56,6 +56,7 @@ DECISION_COLORS = {
     "DUPLICATE": "#8f9bb8",
     "CONTRADICTION": "#ff6b81",
     "COEXIST": "#5eead4",
+    "DEPENDENCY": "#c4a7ff",
 }
 
 PLOT_FONT = dict(
@@ -815,29 +816,70 @@ with add_tab:
                         st.write(f"**Decision: {decision}**")
                         st.write(result.get("message", ""))
 
-                        if decision == "NEW":
-                            st.success("New memory stored.")
-                        elif decision == "UPDATE":
-                            st.info("Previous memory replaced and archived.")
-                        elif decision == "DUPLICATE":
-                            st.warning("Duplicate information detected.")
-                        elif decision == "CONTRADICTION":
-                            st.error(
-                                "Conflict detected. Memory flagged for review."
-                            )
-                        elif decision == "COEXIST":
-                            st.info("Both contextual memories preserved.")
-                        else:
-                            st.warning("Memory requires further review.")
+                        is_dependency = extracted.get("record_type") == "dependency"
 
-                        st.write("**Extracted information**")
-                        st.json({
-                            "entity": extracted["entity"],
-                            "attribute": extracted["attribute"],
-                            "value": extracted["value"],
-                            "context": extracted.get("context"),
-                            "intent": extracted["intent"]
-                        })
+                        if is_dependency:
+                            dependent_entity = extracted.get("entity", "Unknown entity")
+                            target_entity = extracted.get("target_entity", "Unknown target")
+
+                            if decision == "DEPENDENCY":
+                                st.success(
+                                    f"Dependency stored: {dependent_entity} "
+                                    f"depends on {target_entity}."
+                                )
+                            elif decision == "DUPLICATE":
+                                st.info(
+                                    f"This dependency is already recorded: "
+                                    f"{dependent_entity} depends on {target_entity}."
+                                )
+                            else:
+                                st.warning(
+                                    "The dependency was processed, but its "
+                                    "relationship needs further inspection."
+                                )
+
+                            st.write("**Extracted dependency**")
+                            st.json({
+                                "entity": dependent_entity,
+                                "relationship": "depends_on",
+                                "target_entity": target_entity,
+                                "context": extracted.get("context"),
+                                "record_type": extracted.get("record_type")
+                            })
+
+                            if result.get("memory_id"):
+                                st.caption(
+                                    f"Dependency memory ID: {result['memory_id']}"
+                                )
+                            if result.get("target_memory_id"):
+                                st.caption(
+                                    f"Target memory ID: {result['target_memory_id']}"
+                                )
+
+                        else:
+                            if decision == "NEW":
+                                st.success("New memory stored.")
+                            elif decision == "UPDATE":
+                                st.info("Previous memory replaced and archived.")
+                            elif decision == "DUPLICATE":
+                                st.warning("Duplicate information detected.")
+                            elif decision == "CONTRADICTION":
+                                st.error(
+                                    "Conflict detected. Memory flagged for review."
+                                )
+                            elif decision == "COEXIST":
+                                st.info("Both contextual memories preserved.")
+                            else:
+                                st.warning("Memory requires further review.")
+
+                            st.write("**Extracted information**")
+                            st.json({
+                                "entity": extracted["entity"],
+                                "attribute": extracted["attribute"],
+                                "value": extracted["value"],
+                                "context": extracted.get("context"),
+                                "intent": extracted["intent"]
+                            })
 
                         st.write("**Confidence information**")
                         st.json(result.get("confidence", {}))
@@ -1253,142 +1295,79 @@ with graph_tab:
 
     section_header(
         "Memory relationship graph",
-        "Explore how memories connect through superseding "
-        "and contradiction relationships. Node colour shows status."
+        "Explore how memories connect through superseding, "
+        "contradiction, modification, and other relationships. "
+        "Node colours represent memory status."
     )
 
-    if relations and memories:
+    if memories:
 
-        memory_lookup = {
-            memory["memory_id"]: memory
-            for memory in memories
-        }
-
-        graph = nx.DiGraph()
-
-        for relation in relations:
-
-            source = relation["source_memory_id"]
-            target = relation["target_memory_id"]
-
-            graph.add_node(source)
-            graph.add_node(target)
-
-            graph.add_edge(
-                source,
-                target,
-                relation=relation["relation_type"]
-            )
-
-        positions = nx.spring_layout(
-            graph,
-            seed=42,
-            k=1.5
+        # The graph builder includes all memories, even those
+        # that do not yet have a relationship.
+        graph_figure = create_memory_graph_figure(
+            memories,
+            relations
         )
 
-        edge_x = []
-        edge_y = []
+        # Match the graph appearance to the rest of the dashboard.
+        style_figure(graph_figure, 750)
 
-        for source, target in graph.edges():
-
-            x0, y0 = positions[source]
-            x1, y1 = positions[target]
-
-            edge_x.extend([x0, x1, None])
-            edge_y.extend([y0, y1, None])
-
-        edge_trace = go.Scatter(
-            x=edge_x,
-            y=edge_y,
-            mode="lines",
-            line=dict(width=1.8, color="#3a4a6d"),
-            hoverinfo="none"
-        )
-
-        node_x = []
-        node_y = []
-        node_text = []
-        node_hover = []
-        node_colors = []
-
-        for node in graph.nodes():
-
-            x, y = positions[node]
-
-            node_x.append(x)
-            node_y.append(y)
-
-            memory = memory_lookup.get(node)
-
-            if memory:
-                label = (
-                    f"{memory['entity']}<br>"
-                    f"{memory['attribute']}: {memory['value']}"
-                )
-
-                hover = (
-                    f"Entity: {memory['entity']}<br>"
-                    f"Value: {memory['value']}<br>"
-                    f"Status: {memory['status']}"
-                )
-
-                node_colors.append(
-                    STATUS_COLORS.get(str(memory["status"]).lower(), ACCENT)
-                )
-            else:
-                label = "Unknown memory"
-                hover = "Memory details unavailable"
-                node_colors.append(ACCENT)
-
-            node_text.append(label)
-            node_hover.append(hover)
-
-        node_trace = go.Scatter(
-            x=node_x,
-            y=node_y,
-            mode="markers+text",
-            text=node_text,
-            textposition="bottom center",
-            textfont=dict(size=12, color=TEXT),
-            hovertext=node_hover,
-            hoverinfo="text",
-            marker=dict(
-                size=26,
-                color=node_colors,
-                line=dict(width=3, color=BG)
-            )
-        )
-
-        fig = go.Figure(
-            data=[edge_trace, node_trace]
-        )
-
-        style_figure(fig, 560)
-
-        fig.update_layout(
-            showlegend=False,
-            margin=dict(l=20, r=20, t=20, b=20),
-            xaxis=dict(visible=False),
-            yaxis=dict(visible=False)
+        graph_figure.update_layout(
+            margin=dict(l=20, r=20, t=65, b=20),
+            showlegend=False
         )
 
         st.plotly_chart(
-            fig,
+            graph_figure,
             use_container_width=True
         )
 
+        # Memory status legend.
+        st.markdown("**Memory status**")
+
+        status_legend = st.columns(4)
+
+        legend_items = [
+            ("Current", STATUS_COLORS["current"]),
+            ("Historical", STATUS_COLORS["historical"]),
+            ("Disputed", STATUS_COLORS["disputed"]),
+            ("Rejected", STATUS_COLORS["rejected"])
+        ]
+
+        for column, (label, color) in zip(status_legend, legend_items):
+            column.markdown(
+                f'<span style="color:{color};font-weight:700;">●</span> '
+                f'{label}',
+                unsafe_allow_html=True
+            )
+
+        st.caption(
+            "Hover over a node to inspect its memory details. "
+            "Hover over a relationship line to inspect its description. "
+            "Arrow direction follows source memory → target memory."
+        )
+
+        st.divider()
+
         section_header("Relationship details")
 
-        st.dataframe(
-            pd.DataFrame(relations),
-            use_container_width=True,
-            hide_index=True
-        )
+        if relations:
+            st.dataframe(
+                pd.DataFrame(relations),
+                use_container_width=True,
+                hide_index=True
+            )
+        else:
+            st.info(
+                "Memories are available, but no relationships have "
+                "been recorded yet. The graph currently shows standalone "
+                "memory nodes."
+            )
 
     else:
         st.info(
-            "No relationships available yet. "
-            "Add updated or conflicting memories to generate relationships."
+            "No memories available yet. Add memories to begin "
+            "building the relationship graph."
         )
 
 

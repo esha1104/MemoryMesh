@@ -69,6 +69,17 @@ def extract_attribute(question, memories):
         "CPU usage": ["cpu usage", "processor usage"],
         "Error rate": ["error rate", "errors"],
         "Throughput": ["throughput", "requests per second"],
+        "Dependency": [
+            "depend on",
+            "depends on",
+            "depending on",
+            "dependency",
+            "dependencies",
+            "rely on",
+            "relies on",
+            "require",
+            "requires",
+        ],
     }
 
     # Prefer the longest matching alias to avoid broad aliases
@@ -270,6 +281,59 @@ def answer_question(question):
         return {
             "answer": f"No stored {attribute} information was found for {entity}.",
             "evidence": [],
+        }
+
+    # ======================================
+    # DEPENDENCY-SPECIFIC ANSWERING
+    # ======================================
+
+    if attribute == "Dependency" and question_type == "current":
+        current_dependencies = [
+            memory for memory in relevant
+            if memory["status"] == "current"
+        ]
+        disputed_dependencies = [
+            memory for memory in relevant
+            if memory["status"] == "disputed"
+        ]
+
+        if not current_dependencies:
+            if disputed_dependencies:
+                return {
+                    "answer": (
+                        f"The dependencies for {entity} cannot be confirmed "
+                        "because disputed dependency information exists."
+                    ),
+                    "evidence": disputed_dependencies,
+                }
+
+            return {
+                "answer": f"No current dependencies were found for {entity}.",
+                "evidence": [],
+            }
+
+        descriptions = [
+            f"{memory['value']}{format_memory_context(memory)}"
+            for memory in current_dependencies
+        ]
+
+        answer = (
+            f"{entity} depends on {', '.join(descriptions)}."
+        )
+
+        if disputed_dependencies:
+            disputed_descriptions = [
+                f"{memory['value']}{format_memory_context(memory)}"
+                for memory in disputed_dependencies
+            ]
+            answer += (
+                " Disputed dependency information also exists: "
+                f"{'; '.join(disputed_descriptions)}. Verification is required."
+            )
+
+        return {
+            "answer": answer,
+            "evidence": current_dependencies + disputed_dependencies,
         }
 
     # ======================================

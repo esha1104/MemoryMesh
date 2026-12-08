@@ -1,5 +1,9 @@
 
 def detect_conflict(new_memory, existing_memories):
+    """
+    Detect duplicates, updates, modifications, coexistence,
+    and contradictions between incoming and existing memories.
+    """
 
     if not existing_memories:
         return {
@@ -12,12 +16,14 @@ def detect_conflict(new_memory, existing_memories):
         new_memory.get("context") or ""
     ).strip().lower()
 
-    current_memories = [
-        memory for memory in existing_memories
-        if memory["status"] == "current"
-    ]
+    intent = (
+        new_memory.get("intent") or ""
+    ).strip().lower()
 
-    # Compare only memories belonging to the same context.
+    # =====================================
+    # STEP 1: FIND SAME-CONTEXT MEMORIES
+    # =====================================
+
     same_context_memories = [
         memory for memory in existing_memories
         if (
@@ -31,10 +37,11 @@ def detect_conflict(new_memory, existing_memories):
         if memory["status"] == "current"
     ]
 
-    # If a context is specified but no existing memory
-    # belongs to that context, the information can coexist.
-    if new_context and not same_context_memories:
+    # =====================================
+    # STEP 2: CHECK CONTEXTUAL COEXISTENCE
+    # =====================================
 
+    if new_context and not same_context_memories:
         return {
             "type": "COEXIST",
             "reason": (
@@ -44,7 +51,10 @@ def detect_conflict(new_memory, existing_memories):
             "matched_memory": None
         }
 
-    # Check for exact duplicates within the same context.
+    # =====================================
+    # STEP 3: CHECK DUPLICATES
+    # =====================================
+
     for old_memory in same_context_memories:
 
         same_value = (
@@ -53,7 +63,6 @@ def detect_conflict(new_memory, existing_memories):
         )
 
         if same_value:
-
             return {
                 "type": "DUPLICATE",
                 "reason": (
@@ -63,14 +72,16 @@ def detect_conflict(new_memory, existing_memories):
                 "matched_memory": old_memory
             }
 
-    # Explicit update intent.
-    if new_memory.get("intent") == "update":
+    # =====================================
+    # STEP 4: EXPLICIT UPDATE / REPLACE
+    # =====================================
 
+    if intent == "update":
         return {
             "type": "UPDATE",
             "reason": (
                 "The statement explicitly describes "
-                "an upgrade or migration."
+                "an upgrade or replacement."
             ),
             "matched_memory": (
                 same_context_current[0]
@@ -79,7 +90,36 @@ def detect_conflict(new_memory, existing_memories):
             )
         }
 
-    # Different values in the same context.
+    # =====================================
+    # STEP 5: EXPLICIT MODIFICATION
+    # =====================================
+
+    if intent == "modify":
+
+        if same_context_current:
+            return {
+                "type": "MODIFY",
+                "reason": (
+                    "The statement explicitly describes "
+                    "a refinement or correction of an "
+                    "existing memory."
+                ),
+                "matched_memory": same_context_current[0]
+            }
+
+        return {
+            "type": "NEW",
+            "reason": (
+                "A modification was requested, but no current "
+                "memory exists in this context. Stored as new."
+            ),
+            "matched_memory": None
+        }
+
+    # =====================================
+    # STEP 6: CONTRADICTION
+    # =====================================
+
     return {
         "type": "CONTRADICTION",
         "reason": (
